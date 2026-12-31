@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bingo de Nochevieja</title>
+<style>
+:root{--bg:#0b1030;--card:#131a45;--gold:#f5c542;--pink:#ff6fa8;--txt:#f4f1ff;--mut:#9aa3d6}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:radial-gradient(circle at 50% -20%,#22307a,var(--bg) 60%);color:var(--txt);min-height:100vh}
+header{text-align:center;padding:20px 12px 8px}
+h1{margin:0;color:var(--gold);font-size:clamp(1.6rem,4vw,2.4rem);letter-spacing:1px}
+.sub{color:var(--mut);font-size:.95rem;margin-top:4px}
+.wrap{max-width:1000px;margin:0 auto;padding:12px}
+.panel{background:var(--card);border:1px solid #27307a;border-radius:16px;padding:16px;margin-bottom:14px}
+.drum-area{display:flex;flex-direction:column;align-items:center;gap:12px}
+.ball{width:150px;height:150px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,#ffd54f 45%,#e0a100);display:flex;align-items:center;justify-content:center;font-size:3.4rem;font-weight:800;color:#1b1340;box-shadow:0 10px 30px #0008,inset -10px -12px 20px #0003}
+.ball.spin{animation:spin .6s linear}
+@keyframes spin{0%{transform:rotate(0) scale(.8)}100%{transform:rotate(720deg) scale(1)}}
+@keyframes fall{to{transform:translateY(110vh) rotate(720deg)}}
+.controls{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+button{background:var(--gold);color:#1b1340;border:0;border-radius:10px;padding:10px 16px;font-weight:700;cursor:pointer;font-size:.95rem}
+button.alt{background:#2a3577;color:var(--txt)}
+button:disabled{opacity:.5;cursor:default}
+.last{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.last span{background:#2a3577;border-radius:50%;width:36px;height:36px;display:flex;align-items:center;justify-content:center;font-weight:700}
+.board{display:grid;grid-template-columns:repeat(10,1fr);gap:5px}
+.board div{aspect-ratio:1;display:flex;align-items:center;justify-content:center;border-radius:8px;background:#1b2360;color:#56608f;font-size:clamp(.7rem,1.8vw,.95rem);font-weight:600}
+.board div.on{background:var(--pink);color:#fff;box-shadow:0 0 10px #ff6fa866}
+.count{text-align:center;color:var(--mut);margin:8px 0}
+.grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.qr{background:#fff;border-radius:12px;padding:8px;text-align:center;color:#1b1340;font-weight:700}
+.qr canvas,.qr img{width:100%;height:auto;display:block}
+.qr small{display:block;margin-top:4px;font-size:.8rem}
+.cardgrid{display:grid;grid-template-columns:repeat(9,1fr);gap:4px;background:#0d1238;padding:8px;border-radius:12px;border:2px solid var(--gold)}
+.cell{aspect-ratio:1;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:clamp(.9rem,3.5vw,1.3rem);background:#222c6b;color:var(--txt);user-select:none}
+.cell.empty{background:#0d1238}
+.cell.mk{background:var(--gold);color:#1b1340}
+.cell.hit{background:var(--pink);color:#fff}
+.cell.tap{cursor:pointer}
+.confetti{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.status{text-align:center;margin-top:10px;font-weight:700;min-height:1.4em}
+input{background:#0d1238;color:var(--txt);border:1px solid #33408f;border-radius:10px;padding:9px;width:110px;font-size:1rem}
+.row{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap}
+h3{margin:0 0 10px;color:var(--gold)}
+</style>
+</head>
+<body>
+<header><h1>🎉 Bingo de Nochevieja 🎉</h1><div class="sub" id="sub"></div></header>
+<div class="wrap" id="app"></div>
+<script>
+const $=id=>document.getElementById(id);
+const app=$('app');
+const base=location.href.split('?')[0].split('#')[0];
+const cParam=new URLSearchParams(location.search).get('c');
+const NCARDS=14;
+
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function shuffle(arr,r){for(let i=arr.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]]}return arr}
+
+// Cartón 3x9, 15 números (5 por fila), columnas 1-9, 10-19, ..., 80-90. Determinista según el número de cartón.
+function makeCard(n){
+  const r=mulberry32(n*7919+104729);
+  let rows;
+  do{
+    rows=[0,1,2].map(()=>shuffle([0,1,2,3,4,5,6,7,8],r).slice(0,5).sort((a,b)=>a-b));
+  }while(!Array.from({length:9},(_,c)=>rows.some(rw=>rw.includes(c))).every(Boolean));
+  const grid=[Array(9).fill(null),Array(9).fill(null),Array(9).fill(null)];
+  for(let c=0;c<9;c++){
+    const rowsIn=[0,1,2].filter(rw=>rows[rw].includes(c));
+    const lo=c===0?1:c*10, hi=c===8?90:c*10+9;
+    const pool=[];for(let x=lo;x<=hi;x++)pool.push(x);
+    const pick=shuffle(pool,r).slice(0,rowsIn.length).sort((a,b)=>a-b);
+    rowsIn.forEach((rw,i)=>grid[rw][c]=pick[i]);
+  }
+  return grid;
+}
+
+function cardStatus(g,hitFn){
+  const lines=g.filter(row=>row.filter(x=>x!=null).every(hitFn)).length;
+  const total=g.flat().filter(x=>x!=null&&hitFn(x)).length;
+  return {lines,total,full:total===15};
+}
+
+function renderGrid(g,classFn,onClick){
+  const cg=document.createElement('div');
+  cg.className='cardgrid';
+  g.forEach((row,r)=>row.forEach((v,c)=>{
+    const d=document.createElement('div');
+    if(v==null){d.className='cell empty';}
+    else{
+      d.textContent=v;
+      d.className='cell '+classFn(v);
+      if(onClick){d.classList.add('tap');d.onclick=()=>onClick(v,d);}
+    }
+    cg.appendChild(d);
+  }));
+  return cg;
+}
+
+function burst(){
+  const box=document.createElement('div');box.className='confetti';document.body.appendChild(box);
+  const cols=['#f5c542','#ff6fa8','#7dd3fc','#86efac','#ffffff'];
+  for(let i=0;i<90;i++){
+    const s=document.createElement('i');
+    s.style.cssText=`position:absolute;top:-10px;left:${Math.random()*100}%;width:8px;height:14px;background:${cols[i%5]};transform:rotate(${Math.random()*360}deg);animation:fall ${2+Math.random()*2}s linear ${Math.random()*.5}s forwards`;
+    box.appendChild(s);
+  }
+  setTimeout(()=>box.remove(),4500);
+}
+
+/* ---------- Vista de jugador (cartones) ---------- */
+function renderPlayers(list){
+  app.innerHTML='';
+  list.forEach(n=>{
+    const g=makeCard(n);
+    const key='bingo-nochevieja-'+n;
+    let saved=[];try{saved=JSON.parse(localStorage.getItem(key)||'[]')}catch(e){}
+    const set=new Set(saved);
+    const w=document.createElement('div');
+    w.innerHTML=`<div class="panel"><h3>Cartón ${n}</h3><div class="slot"></div>
+      <div class="status st">Toca cada número cuando salga en el bombo.</div>
+      <div class="row" style="margin-top:12px"><button class="bng">Comprobar mi bingo</button><button class="alt rst">Borrar marcas</button></div></div>`;
+    app.appendChild(w);
+    const st=w.querySelector('.st');
+    const save=()=>{try{localStorage.setItem(key,JSON.stringify([...set]))}catch(e){}};
+    w.querySelector('.slot').replaceWith(renderGrid(g,v=>set.has(v)?'mk':'',(v,d)=>{
+      if(set.has(v))set.delete(v);else set.add(v);
+      save();
+      d.className='cell tap'+(set.has(v)?' mk':'');
+    }));
+    w.querySelector('.bng').onclick=()=>{
+      const s=cardStatus(g,x=>set.has(x));
+      let msg;
+      if(s.full){msg='¡BINGO! Enseña tu cartón al anfitrión 🎉';burst();}
+      else if(s.lines>0){msg=`Llevas ${s.lines} línea(s). Te faltan ${15-s.total} números para el bingo.`;}
+      else msg=`Aún no tienes línea. Llevas ${s.total} de 15 números marcados.`;
+      st.textContent=msg;
+    };
+    w.querySelector('.rst').onclick=()=>{
+      set.clear();save();
+      w.querySelectorAll('.cell.mk').forEach(d=>d.className='cell tap');
+      st.textContent='Marcas borradas.';
+    };
+  });
+}
+
+/* ---------- Vista de anfitrión (bombo) ---------- */
+let pool=[],called=[],auto=null,voiceOn=true,resetArmed=false;
+
+function newGame(){
+  pool=shuffle(Array.from({length:90},(_,i)=>i+1),Math.random);
+  called=[];
+  stopAuto();
+}
+function stopAuto(){if(auto){clearInterval(auto);auto=null}}
+
+function draw(){
+  if(!pool.length){stopAuto();updateHost();return}
+  const n=pool.shift();
+  called.push(n);
+  const b=$('ball');
+  b.textContent=n;
+  b.classList.remove('spin');void b.offsetWidth;b.classList.add('spin');
+  if(voiceOn&&'speechSynthesis' in window){
+    speechSynthesis.cancel();
+    const u=new SpeechSynthesisUtterance('Número '+n);u.lang='es-ES';speechSynthesis.speak(u);
+  }
+  updateHost();
+}
+
+function updateHost(){
+  $('cnt').textContent=`Bolas cantadas: ${called.length} de 90 · Quedan ${pool.length}`;
+  $('last').innerHTML=called.slice(-5).reverse().map(n=>`<span>${n}</span>`).join('');
+  $('board').querySelectorAll('div').forEach((d,i)=>d.classList.toggle('on',called.includes(i+1)));
+  $('next').disabled=!pool.length;
+  $('auto').textContent='Automático: '+(auto?'on':'off');
+  $('auto').disabled=!pool.length;
+}
+
+function renderHost(){
+  app.innerHTML=`
+  <div class="panel drum-area">
+    <div class="ball" id="ball">–</div>
+    <div class="controls">
+      <button id="next">Sacar bola (espacio)</button>
+      <button class="alt" id="auto">Automático: off</button>
+      <button class="alt" id="voice">Voz: sí</button>
+      <button class="alt" id="reset">Nueva partida</button>
+    </div>
+    <div class="last" id="last"></div>
+    <div class="count" id="cnt"></div>
+  </div>
+  <div class="panel"><div class="board" id="board"></div></div>
+  <div class="panel">
+    <h3>Comprobar un cartón</h3>
+    <div class="row"><input id="cn" type="number" min="1" max="${NCARDS}" placeholder="Nº"><button id="chk">Ver cartón</button></div>
+    <div id="chkout"></div>
+  </div>
+  <div class="panel">
+    <h3>QR de los ${NCARDS} cartones</h3>
+    <p class="count">Cada QR abre el cartón de ese número. Envía a cada persona el suyo.</p>
+    <div class="grid2" id="qrs"></div>
+  </div>`;
+
+  $('board').innerHTML=Array.from({length:90},(_,i)=>`<div>${i+1}</div>`).join('');
+
+  $('next').onclick=draw;
+  $('auto').onclick=()=>{ if(auto)stopAuto(); else auto=setInterval(draw,5000); updateHost(); };
+  $('voice').onclick=()=>{voiceOn=!voiceOn;$('voice').textContent='Voz: '+(voiceOn?'sí':'no')};
+  $('reset').onclick=()=>{
+    if(resetArmed){
+      newGame();resetArmed=false;
+      $('reset').textContent='Nueva partida';
+      $('ball').textContent='–';
+      $('chkout').innerHTML='';
+      updateHost();
+    }else{
+      resetArmed=true;
+      $('reset').textContent='¿Seguro?';
+      setTimeout(()=>{resetArmed=false;$('reset').textContent='Nueva partida'},3000);
+    }
+  };
+  $('chk').onclick=()=>{
+    const n=+$('cn').value;
+    const out=$('chkout');
+    if(!(n>=1&&n<=NCARDS)){out.innerHTML=`<p class="status">Introduce un número del 1 al ${NCARDS}.</p>`;return}
+    const g=makeCard(n);
+    const hit=x=>called.includes(x);
+    const s=cardStatus(g,hit);
+    const st=s.full?'¡BINGO!':(s.lines?`${s.lines} línea(s)`:'sin línea');
+    out.innerHTML=`<div id="cc"></div><p class="status">Cartón ${n}: ${st} · ${s.total}/15 números cantados</p>`;
+    $('cc').appendChild(renderGrid(g,v=>hit(v)?'hit':'',null));
+    if(s.full)burst();
+  };
+
+  const qrs=$('qrs');
+  const note=document.createElement('div');
+  note.className='count';
+  qrs.after(note);
+  const links=[];
+  for(let n=1;n<=NCARDS;n++){
+    const box=document.createElement('div');
+    box.className='qr';
+    const slot=document.createElement('div');
+    slot.id='qr'+n;
+    box.appendChild(slot);
+    box.insertAdjacentHTML('beforeend',`<small>Cartón ${n}</small>`);
+    qrs.appendChild(box);
+    links.push(`Cartón ${n}: ${base}?c=${n}`);
+  }
+  note.innerHTML='<details><summary>Enlaces de los cartones</summary>'+links.join('<br>')+'</details>';
+  const urls=['https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js','https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js'];
+  const mode=()=>(window.QRCode&&QRCode.toCanvas)?'canvas':(typeof QRCode==='function'?'legacy':null);
+  const drawAll=m=>{
+    for(let n=1;n<=NCARDS;n++){
+      const el=$('qr'+n);
+      const text=base+'?c='+n;
+      if(m==='canvas'){
+        const cv=document.createElement('canvas');el.appendChild(cv);
+        QRCode.toCanvas(cv,text,{width:200,margin:1,color:{dark:'#1b1340',light:'#ffffff'}},()=>{});
+      }else{
+        new QRCode(el,{text,width:180,height:180,colorDark:'#1b1340',colorLight:'#ffffff'});
+      }
+    }
+  };
+  const tryLoad=i=>{
+    if(mode())return drawAll(mode());
+    if(i>=urls.length){note.insertAdjacentHTML('afterbegin','<p>No se pudo cargar el generador de QR. Usa los enlaces de abajo.</p>');return;}
+    const s=document.createElement('script');
+    s.src=urls[i];
+    s.onload=()=>mode()?drawAll(mode()):tryLoad(i+1);
+    s.onerror=()=>tryLoad(i+1);
+    document.head.appendChild(s);
+  };
+  tryLoad(0);
+}
+
+document.addEventListener('keydown',e=>{
+  if(e.code==='Space'&&!['INPUT','BUTTON','TEXTAREA'].includes(e.target.tagName)&&!cParam){e.preventDefault();draw();}
+});
+
+/* ---------- Arranque ---------- */
+const myCards=(cParam||'').split(',').map(Number).filter(n=>n>=1&&n<=NCARDS);
+if(myCards.length){
+  $('sub').textContent=`Tus cartones: ${myCards.join(', ')} · toca los números al salir`;
+  renderPlayers(myCards);
+}else{
+  $('sub').textContent=`Anfitrión · ${NCARDS} cartones · 90 bolas`;
+  newGame();
+  renderHost();
+  updateHost();
+}
+</script>
+</body>
+</html>
